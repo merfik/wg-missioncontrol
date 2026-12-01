@@ -1,0 +1,5 @@
+/* Settings view composition. */
+
+.settings-section { margin-bottom: var(--sp-5); }
+.settings-section h3 { margin-bottom: var(--sp-4); }
+.danger-zone { border: 1px solid var(--danger); border-radius: var(--radius-lg); padding: var(--sp-5); }

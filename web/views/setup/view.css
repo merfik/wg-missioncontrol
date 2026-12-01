@@ -1,0 +1,9 @@
+/* Setup wizard view composition. */
+
+.setup-steps { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-5); }
+.setup-step {
+  flex: 1; padding: var(--sp-3); border: 1px solid var(--border);
+  border-radius: var(--radius); font-size: var(--fs-xs); color: var(--text-muted);
+}
+.setup-step.active { border-color: var(--accent); color: var(--accent); background: var(--accent-bg); }
+.setup-step.done { border-color: var(--success); color: var(--success); }

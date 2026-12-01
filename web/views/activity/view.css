@@ -1,0 +1,14 @@
+/* Activity view composition. */
+
+.activity-filters { display: flex; gap: var(--sp-3); margin-bottom: var(--sp-4); flex-wrap: wrap; }
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); margin-top: var(--sp-4); }
+
+.alert-item {
+  display: flex; align-items: flex-start; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface);
+}
+.alert-item + .alert-item { margin-top: var(--sp-2); }
+.alert-msg { flex: 1; min-width: 0; }
+.alert-time { color: var(--text-muted); font-size: var(--fs-xs); white-space: nowrap; }

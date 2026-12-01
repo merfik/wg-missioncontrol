@@ -1,0 +1,25 @@
+[Unit]
+Description=wg-missioncontrol API Server
+After=network.target mariadb.service
+Requires=mariadb.service
+
+[Service]
+Type=simple
+User=wg-web
+Group=www-data
+RuntimeDirectory=wg-web
+RuntimeDirectoryMode=0750
+ExecStart=/opt/wg-web/bin/wg-web-api
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# Security hardening
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/wg-web
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="">
+    <title>Client sign in · wg-missioncontrol</title>
+    <script src="/core/theme-init.js?v=1.2.0-20261201c"></script>
+    <link rel="stylesheet" href="/css/tokens.css?v=1.2.0-20261201c">
+    <link rel="stylesheet" href="/css/shell.css?v=1.2.0-20261201c">
+</head>
+<body>
+    <div class="login-page">
+        <section class="login-brand">
+            <div>
+                <img class="logo-lg" src="/assets/logo.svg?v=1.2.0-20261201c" width="54" height="54" alt="">
+                <h1>wg-missioncontrol</h1>
+                <p>A self-hosted WireGuard operations console. Access your own devices and configurations.</p>
+            </div>
+            <div class="login-status">
+                <span class="dot success"></span>
+                <span id="login-version">local-auth</span>
+            </div>
+        </section>
+        <section class="login-panel">
+            <div class="login-card">
+                <h2>Client sign in</h2>
+                <p class="sub">Access your own devices and configurations.</p>
+                <div class="login-error" id="client-error"></div>
+                <form id="client-form" autocomplete="on">
+                    <div class="field">
+                        <label for="client-username">Username</label>
+                        <input class="input" id="client-username" name="username" type="text" autocomplete="username" required>
+                    </div>
+                    <div class="field">
+                        <label for="client-password">Password</label>
+                        <input class="input" id="client-password" name="password" type="password" autocomplete="current-password" required>
+                    </div>
+                    <button class="btn btn-primary btn-block" type="submit" id="client-submit">Sign in</button>
+                </form>
+                <div id="register-section" class="mt-5 hidden">
+                    <h3>Create an account</h3>
+                    <p class="sub">Self-registration is open.</p>
+                    <div class="login-error" id="register-error"></div>
+                    <form id="register-form" autocomplete="on">
+                        <div class="field">
+                            <label for="reg-username">Username</label>
+                            <input class="input" id="reg-username" name="username" type="text" autocomplete="username" required>
+                        </div>
+                        <div class="field">
+                            <label for="reg-password">Password (min 12)</label>
+                            <input class="input" id="reg-password" name="password" type="password" autocomplete="new-password" required>
+                        </div>
+                        <button class="btn btn-block" type="submit" id="register-submit">Register</button>
+                    </form>
+                </div>
+                <p class="sub mt-5"><a href="/admin/">Administrator sign in</a></p>
+            </div>
+        </section>
+    </div>
+    <script type="module" src="/core/login.js?v=1.2.0-20261201c"></script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# stdin: line 1 = command, remaining lines = positional arguments.
+die() {
+    printf 'wg-web-helper: %s\n' "$1" >&2
+    exit 2
+}
+
+mapfile -t lines
+# A single trailing empty line (e.g. from a final newline) is ignored.
+if (( ${#lines[@]} > 0 )) && [[ -z "${lines[-1]}" ]]; then
+    unset 'lines[-1]'
+fi
+
+(( ${#lines[@]} > 0 )) || die 'missing command'
+
+cmd=${lines[0]}
+args=("${lines[@]:1}")
+
+iface_re='^[A-Za-z0-9_-]{1,15}$'
+conf_re='^/run/wg-web/[A-Za-z0-9_-]+\.conf$'
+setconf_re='^/run/wg-web/[A-Za-z0-9_-]+\.setconf$'
+
+# The documented path is /usr/sbin/wg-quick; Debian 13 ships it in /usr/bin.
+wg_quick=/usr/sbin/wg-quick
+if [[ ! -x $wg_quick ]]; then
+    wg_quick=/usr/bin/wg-quick
+fi
+
+case "$cmd" in
+    sync)
+        (( ${#args[@]} == 3 )) || die 'sync requires exactly 3 arguments'
+        iface=${args[0]}
+        conf=${args[1]}
+        setconf=${args[2]}
+        [[ $iface =~ $iface_re ]] || die 'invalid interface name'
+        [[ $conf =~ $conf_re ]] || die 'invalid wg-quick conf path'
+        [[ $setconf =~ $setconf_re ]] || die 'invalid syncconf path'
+
+        if /usr/sbin/ip link show "$iface" >/dev/null 2>&1; then
+            if ! /usr/bin/wg syncconf "$iface" "$setconf"; then
+                /usr/bin/wg setconf "$iface" "$setconf"
+            fi
+        else
+            "$wg_quick" up "$conf"
+        fi
+        ;;
+    down)
+        (( ${#args[@]} == 1 )) || die 'down requires exactly 1 argument'
+        iface=${args[0]}
+        [[ $iface =~ $iface_re ]] || die 'invalid interface name'
+
+        conf=/run/wg-web/${iface}.conf
+        if [[ -f $conf ]]; then
+            "$wg_quick" down "$conf"
+        else
+            /usr/sbin/ip link del "$iface"
+        fi
+        ;;
+    stats)
+        # Read-only WireGuard dump. The API has zero capabilities, so it must
+        # ask this validated helper for runtime peer statistics.
+        (( ${#args[@]} == 1 )) || die 'stats requires exactly 1 argument'
+        iface=${args[0]}
+        [[ $iface =~ $iface_re ]] || die 'invalid interface name'
+        /usr/bin/wg show "$iface" dump
+        ;;
+    status)
+        (( ${#args[@]} == 1 )) || die 'status requires exactly 1 argument'
+        iface=${args[0]}
+        [[ $iface =~ $iface_re ]] || die 'invalid interface name'
+        /usr/bin/wg show "$iface"
+        ;;
+    *)
+        die "unknown command: $cmd"
+        ;;
+esac
+
+exit 0

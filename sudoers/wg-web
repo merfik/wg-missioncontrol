@@ -1,0 +1,2 @@
+# wg-web may only invoke its validated privileged helper.
+wg-web ALL=(root) NOPASSWD: /opt/wg-web/bin/wg-web-helper

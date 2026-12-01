@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="">
+    <title>Admin sign in · wg-missioncontrol</title>
+    <script src="/core/theme-init.js?v=1.2.0-20261201c"></script>
+    <link rel="stylesheet" href="/css/tokens.css?v=1.2.0-20261201c">
+    <link rel="stylesheet" href="/css/shell.css?v=1.2.0-20261201c">
+</head>
+<body>
+    <div class="login-page">
+        <section class="login-brand">
+            <div>
+                <img class="logo-lg" src="/assets/logo.svg?v=1.2.0-20261201c" width="54" height="54" alt="">
+                <h1>wg-missioncontrol</h1>
+                <p>Administrator console. Manage peers, interfaces, clients, and system settings.</p>
+            </div>
+            <div class="login-status">
+                <span class="dot success"></span>
+                <span id="login-version">local-auth</span>
+            </div>
+        </section>
+        <section class="login-panel">
+            <div class="login-card">
+                <h2>Administrator sign in</h2>
+                <p class="sub">Use the admin password to open the console.</p>
+                <div class="login-error" id="admin-error"></div>
+                <form id="admin-form" autocomplete="on">
+                    <div class="field">
+                        <label for="admin-password">Password</label>
+                        <input class="input" id="admin-password" name="password" type="password" autocomplete="current-password" required>
+                    </div>
+                    <button class="btn btn-primary btn-block" type="submit" id="admin-submit">Sign in</button>
+                </form>
+                <p class="sub mt-5"><a href="/">Client portal</a></p>
+            </div>
+        </section>
+    </div>
+    <script type="module" src="/core/admin-login.js?v=1.2.0-20261201c"></script>
+</body>
+</html>

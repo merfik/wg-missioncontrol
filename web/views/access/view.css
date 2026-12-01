@@ -1,0 +1,3 @@
+/* Access view composition. */
+
+.user-status { display: inline-flex; align-items: center; gap: var(--sp-1); }

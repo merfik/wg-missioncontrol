@@ -1,0 +1,7 @@
+/* Peer detail view composition. */
+
+.detail-grid { display: grid; grid-template-columns: 1fr 320px; gap: var(--sp-4); align-items: start; }
+@media (max-width: 900px) { .detail-grid { grid-template-columns: 1fr; } }
+.kv { display: grid; grid-template-columns: 160px 1fr; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
+.kv dt { color: var(--text-muted); }
+.kv dd { font-family: var(--font-mono); word-break: break-all; }

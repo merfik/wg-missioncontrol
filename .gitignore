@@ -1,0 +1,23 @@
+# Build artifacts
+/build/
+/cmake-build-*/
+
+# Editor / OS noise
+*.swp
+*.swo
+*.orig
+*.rej
+*~
+.DS_Store
+.idea/
+.vscode/
+
+# Local env/secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Package artifacts
+*.tar.gz
+*.zip

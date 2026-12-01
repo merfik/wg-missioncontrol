@@ -1,0 +1,7 @@
+[Unit]
+Description=Backup wg-missioncontrol database, configs and frontend
+Documentation=file:/opt/wg-web/docs/README.md
+
+[Service]
+Type=oneshot
+ExecStart=/opt/wg-web/scripts/backup.sh
