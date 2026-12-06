@@ -45,6 +45,8 @@ public:
         std::string password_hash;
         std::string display_name;
         bool enabled = true;
+        bool mfa_enabled = false;
+        std::string mfa_secret;
         int failed_attempts = 0;
         std::string locked_until;     // empty means not locked
         std::string last_login_at;    // empty means never
@@ -89,6 +91,45 @@ public:
     std::optional<Session> get_session(const std::string& token_hash);
     bool delete_session(const std::string& token_hash);
     bool purge_expired_sessions();
+
+    // Remember-me (persistent) tokens.
+    bool store_remember_token(const std::string& token_hash,
+                              const std::string& principal_type,
+                              int principal_id,
+                              const std::string& expires_at);
+    struct RememberToken {
+        std::string token_hash;
+        std::string principal_type;
+        int principal_id = 0;
+        std::string expires_at;
+        bool remember_me = true;
+    };
+    std::optional<RememberToken> get_remember_token(const std::string& token_hash);
+    bool delete_remember_token(const std::string& token_hash);
+    bool purge_expired_remember_tokens();
+
+    // MFA
+    struct MfaRow {
+        bool mfa_enabled = false;
+        std::string mfa_secret;
+    };
+    std::optional<MfaRow> get_admin_mfa();
+    bool set_admin_mfa_secret(const std::string& secret);
+    bool set_admin_mfa_enabled(bool enabled);
+    bool set_client_mfa_secret(int user_id, const std::string& secret);
+    bool set_client_mfa_enabled(int user_id, bool enabled);
+
+    // Short-lived MFA pending tokens.
+    struct MfaPending {
+        std::string token;
+        std::string principal_type;
+        int principal_id = 0;
+    };
+    bool store_mfa_pending(const std::string& principal_type,
+                           int principal_id, const std::string& token);
+    std::optional<MfaPending> get_mfa_pending_full(const std::string& token);
+    bool delete_mfa_pending(const std::string& token);
+    bool purge_expired_mfa_pending();
 
     struct Interface {
         int id = 0;
@@ -135,6 +176,7 @@ public:
         std::string route_overrides = "{}";
         std::string expires_at;             // empty means no expiry
         std::string expiry_notified_at;
+        std::string auto_expire_at;         // auto-expiry from self-registration (48h)
         std::string last_handshake;
         long long rx_bytes = 0;
         long long tx_bytes = 0;
@@ -151,6 +193,7 @@ public:
     bool update_client(int id, const Client& client);
     bool delete_client(int id);
     bool set_client_enabled(int id, bool enabled);
+    bool update_client_extend(int id, const std::string& auto_expire_at, bool enabled);
     std::vector<int> get_enabled_client_ids();
 
     // IP pool management

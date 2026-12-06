@@ -1,63 +1,127 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="csrf-token" content="">
-    <title>Client sign in · wg-missioncontrol</title>
-    <script src="/core/theme-init.js?v=1.2.0-20261201c"></script>
-    <link rel="stylesheet" href="/css/tokens.css?v=1.2.0-20261201c">
-    <link rel="stylesheet" href="/css/shell.css?v=1.2.0-20261201c">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="">
+  <title>Sign in · wg-missioncontrol</title>
+  <script src="/core/theme-init.js?v=1.2.0-20261201c"></script>
+  <link rel="stylesheet" href="/css/tokens.css?v=1.2.0-20261201c">
+  <link rel="stylesheet" href="/css/base.css?v=1.2.0-20261201c">
+  <link rel="stylesheet" href="/css/components.css?v=1.2.0-20261201c">
+  <link rel="stylesheet" href="/css/shell.css?v=1.2.0-20261201c">
 </head>
-<body>
-    <div class="login-page">
-        <section class="login-brand">
-            <div>
-                <img class="logo-lg" src="/assets/logo.svg?v=1.2.0-20261201c" width="54" height="54" alt="">
-                <h1>wg-missioncontrol</h1>
-                <p>A self-hosted WireGuard operations console. Access your own devices and configurations.</p>
+<body data-auth="client">
+  <div class="auth-page">
+    <div class="auth-shell">
+      <section class="auth-aside" aria-label="About">
+        <div class="auth-brand">
+          <img class="logo" src="/assets/logo.svg?v=1.2.0-20261201c" alt="" width="30" height="30">
+          <span>wg-missioncontrol</span>
+        </div>
+        <h1>Private access, cleanly managed.</h1>
+        <p>Sign in to manage your own WireGuard devices, download configs, and connect new clients without touching the server console.</p>
+        <div class="auth-points">
+          <div class="auth-point">Device configs and QR codes generated on demand.</div>
+          <div class="auth-point">Role-scoped access with local authentication.</div>
+          <div class="auth-point">Built for self-hosted WireGuard operations.</div>
+        </div>
+      </section>
+
+      <section class="auth-card" aria-label="Client sign in">
+        <div class="auth-card-header">
+          <h2>Client portal</h2>
+          <p>Use your client account to access your devices.</p>
+        </div>
+
+        <div class="auth-panel active" id="panel-signin" data-step="signin">
+          <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button class="auth-tab active" data-tab="signin" type="button" role="tab" aria-selected="true">Sign in</button>
+            <button class="auth-tab" data-tab="register" type="button" role="tab" aria-selected="false">Create account</button>
+          </div>
+
+          <form id="signin-form" class="auth-form" novalidate>
+            <div class="field">
+              <label for="si-username">Username</label>
+              <input class="input" id="si-username" name="username" type="text" autocomplete="username" required>
             </div>
-            <div class="login-status">
-                <span class="dot success"></span>
-                <span id="login-version">local-auth</span>
+            <div class="field">
+              <label for="si-password">Password</label>
+              <input class="input" id="si-password" name="password" type="password" autocomplete="current-password" required>
             </div>
-        </section>
-        <section class="login-panel">
-            <div class="login-card">
-                <h2>Client sign in</h2>
-                <p class="sub">Access your own devices and configurations.</p>
-                <div class="login-error" id="client-error"></div>
-                <form id="client-form" autocomplete="on">
-                    <div class="field">
-                        <label for="client-username">Username</label>
-                        <input class="input" id="client-username" name="username" type="text" autocomplete="username" required>
-                    </div>
-                    <div class="field">
-                        <label for="client-password">Password</label>
-                        <input class="input" id="client-password" name="password" type="password" autocomplete="current-password" required>
-                    </div>
-                    <button class="btn btn-primary btn-block" type="submit" id="client-submit">Sign in</button>
-                </form>
-                <div id="register-section" class="mt-5 hidden">
-                    <h3>Create an account</h3>
-                    <p class="sub">Self-registration is open.</p>
-                    <div class="login-error" id="register-error"></div>
-                    <form id="register-form" autocomplete="on">
-                        <div class="field">
-                            <label for="reg-username">Username</label>
-                            <input class="input" id="reg-username" name="username" type="text" autocomplete="username" required>
-                        </div>
-                        <div class="field">
-                            <label for="reg-password">Password (min 12)</label>
-                            <input class="input" id="reg-password" name="password" type="password" autocomplete="new-password" required>
-                        </div>
-                        <button class="btn btn-block" type="submit" id="register-submit">Register</button>
-                    </form>
-                </div>
-                <p class="sub mt-5"><a href="/admin/">Administrator sign in</a></p>
+            <div class="auth-meta">
+              <label class="switch">
+                <input type="checkbox" name="remember" data-bool checked>
+                <span class="switch-ui" aria-hidden="true"></span>
+                <span>Remember me</span>
+              </label>
             </div>
-        </section>
+            <button class="btn btn-primary btn-block" type="submit" id="si-submit">Sign in</button>
+          </form>
+
+          <div class="auth-footer">
+            Don't have an account? <a href="#" data-tab="register" class="btn-link">Create one</a><br>
+            Administrator? <a href="/admin/login.html" class="btn-link">Open admin console</a>
+          </div>
+        </div>
+
+        <div class="auth-panel" id="panel-register" data-step="register">
+          <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button class="auth-tab" data-tab="signin" type="button" role="tab" aria-selected="false">Sign in</button>
+            <button class="auth-tab active" data-tab="register" type="button" role="tab" aria-selected="true">Create account</button>
+          </div>
+
+          <form id="register-form" class="auth-form" novalidate>
+            <div class="field">
+              <label for="rg-username">Username</label>
+              <input class="input" id="rg-username" name="username" type="text" autocomplete="username" required>
+              <span class="hint">3–64 characters: letters, numbers, and _ . -</span>
+            </div>
+            <div class="field">
+              <label for="rg-password">Password</label>
+              <input class="input" id="rg-password" name="password" type="password" autocomplete="new-password" required>
+              <span class="hint">Min 8 characters with uppercase, lowercase, and a number.</span>
+            </div>
+            <div class="field">
+              <label for="rg-password2">Confirm password</label>
+              <input class="input" id="rg-password2" name="password2" type="password" autocomplete="new-password" required>
+            </div>
+            <div class="field">
+              <label for="rg-display">Display name (optional)</label>
+              <input class="input" id="rg-display" name="display_name" type="text" autocomplete="name">
+            </div>
+            <button class="btn btn-primary btn-block" type="submit" id="rg-submit">Create account</button>
+          </form>
+
+          <div class="auth-footer">
+            Already have an account? <a href="#" data-tab="signin" class="btn-link">Sign in</a>
+          </div>
+        </div>
+
+        <form class="mfa-step" id="mfa-form" data-step="mfa" novalidate>
+          <div class="field">
+            <label>Two-factor authentication</label>
+            <span class="hint">Enter the 6-digit code from your authenticator app.</span>
+          </div>
+          <div class="code-inputs" aria-label="Verification code">
+            <input class="code-input" id="mfa-code-1" maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="Digit 1">
+            <input class="code-input" id="mfa-code-2" maxlength="1" inputmode="numeric" aria-label="Digit 2">
+            <input class="code-input" id="mfa-code-3" maxlength="1" inputmode="numeric" aria-label="Digit 3">
+            <input class="code-input" id="mfa-code-4" maxlength="1" inputmode="numeric" aria-label="Digit 4">
+            <input class="code-input" id="mfa-code-5" maxlength="1" inputmode="numeric" aria-label="Digit 5">
+            <input class="code-input" id="mfa-code-6" maxlength="1" inputmode="numeric" aria-label="Digit 6">
+          </div>
+          <button class="btn btn-primary btn-block" type="submit" id="mfa-submit">Verify</button>
+          <button class="btn btn-ghost btn-block mt-2" type="button" id="mfa-back">Back</button>
+          <div class="auth-footer">
+            <a href="#" class="btn-link" id="mfa-recovery">Use recovery code</a>
+          </div>
+        </form>
+
+        <div class="version-label mt-4" id="login-version"></div>
+      </section>
     </div>
-    <script type="module" src="/core/login.js?v=1.2.0-20261201c"></script>
+  </div>
+  <script type="module" src="/core/auth-page.js?v=1.2.0-20261201c"></script>
 </body>
 </html>

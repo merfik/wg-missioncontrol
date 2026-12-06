@@ -33,6 +33,7 @@ struct RequestContext {
     int principal_id = 0;
     std::string csrf_token;          // token bound to the current session
     std::string session_token_hash;  // hashed cookie value, for logout
+    bool remember_me = false;        // persistent session (remember-me)
     std::string client_address;      // for rate limiting and audit
 
     // Optional human-readable detail attached by a handler to the generic

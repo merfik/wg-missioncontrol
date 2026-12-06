@@ -4,6 +4,8 @@
 CREATE TABLE IF NOT EXISTS admin_credentials (
     id TINYINT PRIMARY KEY CHECK (id = 1),
     password_hash VARCHAR(255) NOT NULL,
+    mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    mfa_secret VARCHAR(32) NULL,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -12,6 +14,8 @@ CREATE TABLE IF NOT EXISTS client_users (
     username VARCHAR(64) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     display_name VARCHAR(128) NOT NULL DEFAULT '',
+    mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    mfa_secret VARCHAR(32) NULL,
     failed_attempts INT NOT NULL DEFAULT 0,
     locked_until DATETIME NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -26,6 +30,16 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at DATETIME NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_sessions_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Remember-me (persistent) tokens for "stay signed in" sessions.
+CREATE TABLE IF NOT EXISTS remember_me_tokens (
+    token_hash CHAR(64) PRIMARY KEY,
+    principal_type ENUM('admin','client') NOT NULL,
+    principal_id INT NOT NULL,
+    expires_at DATETIME NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_remember_expiry (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 ALTER TABLE clients
@@ -45,3 +59,17 @@ SET @sql := IF(@fk_name IS NULL,
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- Track when a peer was auto-created by self-registration (48-hour expiry).
+ALTER TABLE clients
+    ADD COLUMN IF NOT EXISTS auto_expire_at DATETIME NULL,
+    ADD INDEX IF NOT EXISTS idx_clients_auto_expire (auto_expire_at);
+
+-- Short-lived MFA pending tokens (5-minute TTL).
+CREATE TABLE IF NOT EXISTS mfa_pending (
+    token CHAR(64) PRIMARY KEY,
+    principal_type ENUM('admin','client') NOT NULL,
+    principal_id INT NOT NULL,
+    expires_at DATETIME NOT NULL,
+    INDEX idx_mfa_pending_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

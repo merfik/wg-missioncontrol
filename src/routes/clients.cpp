@@ -96,6 +96,7 @@ nlohmann::json client_json(const Database::Client& c,
         {"interface_id", c.interface_id},
         {"interface_name", interface_name_for(names, c.interface_id)},
         {"expires_at", c.expires_at},
+        {"auto_expire_at", c.auto_expire_at},
         {"last_handshake", c.last_handshake},
         {"rx_bytes", c.rx_bytes},
         {"tx_bytes", c.tx_bytes},
@@ -548,5 +549,58 @@ REGISTER_ROUTES("POST", "/api/clients/bulk-delete", AuthRole::Admin, [](const st
     }
 
     response = {{"success", true}, {"deleted", success_count}};
+    status = 200;
+});
+
+// Extend peer expiry (clear auto-expiry or set new expiry)
+REGISTER_ROUTES("POST", "/api/clients/:id/extend", AuthRole::Admin,
+    [](const std::string& path, const nlohmann::json& body,
+                                                  nlohmann::json& response, int& status) {
+    std::string id_str = path.substr(strlen("/api/clients/"));
+    id_str = id_str.substr(0, id_str.find('/'));
+    int id = -1;
+    try {
+        id = std::stoi(id_str);
+    } catch (const std::exception&) {
+        response = {{"error", "Invalid client id"}};
+        status = 400;
+        return;
+    }
+
+    auto client_opt = Database::instance().get_client(id);
+    if (!client_opt) {
+        response = {{"error", "Client not found"}};
+        status = 404;
+        return;
+    }
+
+    // Extend by 48 hours from now, or clear auto-expiry if "clear" is requested
+    bool clear_auto = body.contains("clear_auto") && body["clear_auto"].get<bool>();
+    std::string new_auto_expire;
+
+    if (clear_auto) {
+        new_auto_expire = ""; // clear
+    } else {
+        time_t now = std::time(nullptr);
+        time_t exp = now + 48 * 3600;
+        std::tm* tm = std::gmtime(&exp);
+        char buf[32];
+        std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", tm);
+        new_auto_expire = buf;
+    }
+
+    Database::Client client = *client_opt;
+    client.auto_expire_at = new_auto_expire;
+    client.enabled = true;
+
+    if (!Database::instance().update_client_extend(id, new_auto_expire, true)) {
+        response = {{"error", "Failed to extend peer"}};
+        status = 500;
+        return;
+    }
+
+    WgHelper::instance().sync_client(client);
+
+    response = {{"success", true}, {"auto_expire_at", new_auto_expire}};
     status = 200;
 });

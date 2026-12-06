@@ -331,16 +331,34 @@ MHD_Result Router::request_handler(void* cls, MHD_Connection* connection,
         Context::parse_cookies(cookie_header, context.cookies);
     }
 
-    // Middleware: resolve and validate wg_session before any handler runs.
+    // Middleware: resolve and validate role-specific session cookies.
+    // Admin and client use separate cookie namespaces so one browser can
+    // hold both roles simultaneously.
     std::optional<Auth::SessionIdentity> identity;
-    if (const auto session_cookie = Context::cookie(context, "wg_session")) {
-        identity = Auth::session_from_cookie(*session_cookie);
+
+    // Try admin session first, then client session.
+    if (const auto admin_cookie = Context::cookie(context, Auth::COOKIE_SESSION_ADMIN)) {
+        identity = Auth::session_from_cookie(Auth::COOKIE_SESSION_ADMIN, *admin_cookie);
     }
+    if (!identity) {
+        if (const auto client_cookie = Context::cookie(context, Auth::COOKIE_SESSION_CLIENT)) {
+            identity = Auth::session_from_cookie(Auth::COOKIE_SESSION_CLIENT, *client_cookie);
+        }
+    }
+
+    // Try remember-me token if no active session.
+    if (!identity) {
+        if (const auto rm_cookie = Context::cookie(context, "wg_remember")) {
+            identity = Auth::validate_remember_token(Auth::sha256_hex(*rm_cookie));
+        }
+    }
+
     if (identity) {
         context.principal_type = identity->type;
         context.principal_id = identity->principal_id;
         context.csrf_token = identity->csrf_token;
         context.session_token_hash = identity->token_hash;
+        context.remember_me = identity->remember_me;
     }
 
     const bool requires_session = route.role != AuthRole::Public;

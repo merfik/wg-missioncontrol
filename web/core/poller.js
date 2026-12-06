@@ -1,6 +1,8 @@
-// One adaptive pub/sub polling loop for every view.
-// Subscribers receive an unsubscribe function; duplicate keys replace earlier
-// subscribers. The loop pauses while the tab is hidden and backs off on errors.
+// Centralized adaptive polling loop.
+// Views subscribe with a key + callback + interval; the loop ticks once per
+// second, fires due subscriptions, skips work while the tab is hidden,
+// deduplicates in-flight requests, and backs off exponentially on errors.
+// The most recent successful value per key is available via get(key).
 
 const TICK_MS = 1000;
 const MIN_INTERVAL_MS = 1000;
@@ -9,14 +11,14 @@ const MAX_BACKOFF_MS = 120000;
 export class Poller {
   constructor() {
     this.state = Object.create(null);
-    this.subscribers = new Map();
-    this.inflight = new Map();
+    this.subscribers = new Map(); // key -> { callback, intervalMs, failures, nextAt }
+    this.inflight = new Map();     // key -> Promise
     this.timer = null;
-    this.hiddenHandler = () => {
+    this._onVisibility = () => {
       if (document.hidden) this.pause();
       else this.resume();
     };
-    document.addEventListener('visibilitychange', this.hiddenHandler);
+    document.addEventListener('visibilitychange', this._onVisibility);
   }
 
   get(key) {
@@ -28,23 +30,18 @@ export class Poller {
     return value;
   }
 
-  // Subscribe immediately, then every intervalMs while visible.
+  /** Subscribe (immediate fetch, then every intervalMs while visible).
+   *  Returns an unsubscribe function. */
   subscribe(key, callback, intervalMs = 15000) {
     if (typeof key !== 'string' || !key) throw new Error('poller.subscribe requires a key');
     if (typeof callback !== 'function') throw new Error('poller.subscribe requires a callback');
 
     this.unsubscribe(key);
     const interval = Math.max(MIN_INTERVAL_MS, Number(intervalMs) || 15000);
-    const entry = { key, callback, intervalMs: interval, failures: 0, nextAt: 0 };
-    this.subscribers.set(key, entry);
+    this.subscribers.set(key, { key, callback, intervalMs: interval, failures: 0, nextAt: 0 });
     this.run(key);
     this.resume();
     return () => this.unsubscribe(key);
-  }
-
-  // Backward-compatible alias for the previous scheduler signature.
-  poll(intervalMs, fn, key) {
-    return this.subscribe(key || fn.name || String(this.subscribers.size), fn, intervalMs);
   }
 
   unsubscribe(key) {
@@ -78,7 +75,9 @@ export class Poller {
   }
 
   run(key) {
-    if (this.inflight.has(key)) return this.inflight.get(key);
+    const inFlight = this.inflight.get(key);
+    if (inFlight) return inFlight;
+
     const entry = this.subscribers.get(key);
     if (!entry) return Promise.resolve();
 

@@ -1,189 +1,231 @@
-// Setup: admin-only first-run wizard (endpoint → interface → first peer → summary).
-import { api, errorMessage } from '../../core/api.js';
-import { escapeHtml } from '../../util.js';
+// Setup: admin-only first-run wizard (endpoint and DNS, interface, first peer,
+// summary). Skippable at any step.
+
+import { View, defineView } from '../../core/view.js';
+import { adminApi, errorMessage, parseFieldErrors } from '../../core/api.js';
+import { html } from '../../core/dom.js';
 import { notify } from '../../components/toast.js';
-import { readForm, setBusy, fieldError } from '../../components/form.js';
-import { mountViewCss } from '../../core/view.js';
+import { inputField, readForm, setBusy, showFieldErrors } from '../../components/form.js';
+import { icons } from '../../components/icons.js';
 
-let activePoller = null;
-let activeCleanups = null;
+const STEPS = ['Endpoint and DNS', 'Interface', 'First peer', 'Summary'];
 
-function trackPoll(intervalMs, fn, key) {
-  if (!activePoller || !activeCleanups) return;
-  activeCleanups.push(activePoller.subscribe(key, fn, intervalMs));
-}
-
-export function render(container, params, path, router) {
-  let step = 0;
-  const steps = ['Endpoint', 'Interface', 'First peer', 'Summary'];
-  let ifaceId = 0;
-
-  container.innerHTML =
-    '<div class="view-header"><div><h1>Setup</h1><p>Configure the basics. You can skip this and finish later.</p></div>' +
-    '<button class="btn btn-sm" id="su-skip">Skip</button></div>' +
-    '<div class="setup-steps" id="su-steps"></div><div id="su-body"></div>';
-
-  const stepsEl = container.querySelector('#su-steps');
-  const bodyEl = container.querySelector('#su-body');
-
-  async function markSetupCompleteAndNavigate() {
-    try {
-      await api.setSetupComplete(true);
-    } catch (e) {
-      console.warn('Failed to mark setup complete:', e);
-    }
-    if (router) router.navigate('/overview');
-    else window.location.assign('/admin/overview');
+class SetupView extends View {
+  constructor() {
+    super();
+    this.step = 0;
+    this.interfaceId = 0;
   }
 
-  container.querySelector('#su-skip').addEventListener('click', markSetupCompleteAndNavigate);
-
-  function renderSteps() {
-    stepsEl.innerHTML = '';
-    steps.forEach((label, i) => {
-      const div = document.createElement('div');
-      div.className = 'setup-step' + (i === step ? ' active' : (i < step ? ' done' : ''));
-      div.textContent = (i + 1) + '. ' + label;
-      stepsEl.appendChild(div);
-    });
+  template() {
+    return html`
+      <div class="view-header">
+        <div>
+          <h1>Setup</h1>
+          <div class="view-sub">Configure the basics. You can skip this and finish later.</div>
+        </div>
+        <div class="view-actions">
+          <button class="btn btn-sm" data-action="skip">Skip</button>
+        </div>
+      </div>
+      <div class="steps" data-role="steps"></div>
+      <div data-role="body"></div>`;
   }
 
-  async function loadInterfaces() {
-    const data = await api.get('/api/interfaces');
-    const ifaces = data.interfaces || [];
-    if (ifaces.length) { ifaceId = ifaces[0].id; return ifaces; }
-    return [];
+  load() {
+    this.delegate('click', '[data-action="skip"]', () => this.finish());
+    this.renderStep();
   }
 
-  function renderStep() {
-    renderSteps();
-    if (step === 0) stepEndpoint();
-    else if (step === 1) stepInterface();
-    else if (step === 2) stepPeer();
-    else stepSummary();
+  // ------------------------------------------------------------------- steps
+
+  finish() {
+    adminApi.setSetupComplete(true).catch((err) => console.warn('Failed to mark setup complete:', err));
+    this.navigate('/overview');
   }
 
-  function stepEndpoint() {
-    bodyEl.innerHTML =
-      '<div class="card"><div class="card-header"><h3>Endpoint &amp; DNS</h3></div>' +
-      '<form id="su-f0">' +
-      fld('Server endpoint', 'server_endpoint', 'vpn.example.com:51820') +
-      fld('DNS servers', 'dns_servers', '1.1.1.1,8.8.8.8') +
-      '</form>' +
-      '<div class="row gap-2 mt-4"><button class="btn" id="su-next0">Skip</button>' +
-      '<button class="btn btn-primary" id="su-save0">Save &amp; continue</button></div></div>';
-    bodyEl.querySelector('#su-next0').addEventListener('click', () => { step += 1; renderStep(); });
-    bodyEl.querySelector('#su-save0').addEventListener('click', async (ev) => {
-      setBusy(ev.target, true);
+  renderSteps() {
+    this.el('[data-role="steps"]').replaceChildren(...STEPS.map((label, index) => html`
+      <div class="step ${index === this.step ? 'active' : ''} ${index < this.step ? 'done' : ''}">
+        <span class="step-index">${index + 1}</span>
+        <span>${label}</span>
+      </div>`));
+  }
+
+  renderStep() {
+    this.renderSteps();
+    const body = this.el('[data-role="body"]');
+    body.replaceChildren();
+    if (this.step === 0) this.stepEndpoint(body);
+    else if (this.step === 1) this.stepInterface(body);
+    else if (this.step === 2) this.stepPeer(body);
+    else this.stepSummary(body);
+  }
+
+  next() {
+    this.step += 1;
+    this.renderStep();
+  }
+
+  async stepEndpoint(body) {
+    const form = document.createElement('form');
+    form.append(
+      inputField({ label: 'Server endpoint', name: 'server_endpoint', value: 'vpn.example.com:51820' }),
+      inputField({ label: 'DNS servers', name: 'dns_servers', value: '1.1.1.1,8.8.8.8' })
+    );
+    body.appendChild(this.wrapCard('Endpoint and DNS', form, [
+      { label: 'Skip', action: 'skip' },
+      { label: 'Save and continue', action: 'save', primary: true },
+    ]));
+
+    body.querySelector('[data-step-action="save"]').addEventListener('click', async (event) => {
+      setBusy(event.target, true, 'Saving…');
       try {
-        await api.put('/api/settings', readForm(bodyEl.querySelector('#su-f0')));
-        step += 1; renderStep();
-      } catch (e) { notify.error(errorMessage(e)); }
-      finally { setBusy(ev.target, false); }
+        await adminApi.putSettings(readForm(form));
+        this.next();
+      } catch (err) {
+        notify.error(errorMessage(err));
+      } finally {
+        setBusy(event.target, false);
+      }
     });
+    body.querySelector('[data-step-action="skip"]').addEventListener('click', () => this.next());
   }
 
-  async function stepInterface() {
-    const ifaces = await loadInterfaces();
-    if (ifaces.length) {
-      bodyEl.innerHTML = '<div class="card"><div class="card-header"><h3>Interface</h3></div>' +
-        '<p class="muted">Using existing interface <strong>' + escapeHtml(ifaces[0].display_name || ifaces[0].name) + '</strong>.</p>' +
-        '<div class="row gap-2 mt-4"><button class="btn btn-primary" id="su-next1">Continue</button></div></div>';
-      bodyEl.querySelector('#su-next1').addEventListener('click', () => { step += 1; renderStep(); });
+  async stepInterface(body) {
+    let interfaces = [];
+    try {
+      const data = await adminApi.listInterfaces();
+      interfaces = data.interfaces || [];
+    } catch (err) {
+      interfaces = [];
+    }
+
+    if (interfaces.length) {
+      this.interfaceId = interfaces[0].id;
+      const note = document.createElement('p');
+      note.className = 'muted';
+      note.textContent = `Using existing interface ${interfaces[0].display_name || interfaces[0].name}.`;
+      body.appendChild(this.wrapCard('Interface', note, [
+        { label: 'Continue', action: 'skip', primary: true },
+      ]));
+      body.querySelector('[data-step-action="skip"]').addEventListener('click', () => this.next());
       return;
     }
-    bodyEl.innerHTML =
-      '<div class="card"><div class="card-header"><h3>Create interface</h3></div>' +
-      '<form id="su-f1">' +
-      fld('Name', 'name', 'wg0') + fld('Display name', 'display_name', 'Primary VPN') +
-      fld('Listen port', 'listen_port', '51820') + fld('Subnet', 'subnet', '10.8.0.0/24') +
-      fld('Server address', 'server_address', '10.8.0.1/24') + fld('Endpoint', 'endpoint', '') +
-      '</form>' +
-      '<div class="row gap-2 mt-4"><button class="btn" id="su-next1">Skip</button>' +
-      '<button class="btn btn-primary" id="su-save1">Create &amp; continue</button></div></div>';
-    bodyEl.querySelector('#su-next1').addEventListener('click', () => { step += 1; renderStep(); });
-    bodyEl.querySelector('#su-save1').addEventListener('click', async (ev) => {
-      const form = bodyEl.querySelector('#su-f1');
+
+    const form = document.createElement('form');
+    form.append(
+      inputField({ label: 'Name', name: 'name', value: 'wg0' }),
+      inputField({ label: 'Display name', name: 'display_name', value: 'Primary VPN' }),
+      inputField({ label: 'Listen port', name: 'listen_port', value: '51820' }),
+      inputField({ label: 'Subnet', name: 'subnet', value: '10.8.0.0/24' }),
+      inputField({ label: 'Server address', name: 'server_address', value: '10.8.0.1/24' }),
+      inputField({ label: 'Endpoint', name: 'endpoint' })
+    );
+    body.appendChild(this.wrapCard('Create interface', form, [
+      { label: 'Skip', action: 'skip' },
+      { label: 'Create and continue', action: 'save', primary: true },
+    ]));
+
+    body.querySelector('[data-step-action="skip"]').addEventListener('click', () => this.next());
+    body.querySelector('[data-step-action="save"]').addEventListener('click', async (event) => {
       const values = readForm(form);
       values.listen_port = Number(values.listen_port);
-      setBusy(ev.target, true);
+      setBusy(event.target, true, 'Creating…');
       try {
-        const res = await api.post('/api/interfaces', values);
-        ifaceId = res.interface.id;
-        step += 1; renderStep();
-      } catch (e) { fieldError(form, errorMessage(e)); }
-      finally { setBusy(ev.target, false); }
+        const result = await adminApi.createInterface(values);
+        this.interfaceId = (result.interface && result.interface.id) || 1;
+        this.next();
+      } catch (err) {
+        showFieldErrors(form, parseFieldErrors(err));
+      } finally {
+        setBusy(event.target, false);
+      }
     });
   }
 
-  function stepPeer() {
-    bodyEl.innerHTML =
-      '<div class="card"><div class="card-header"><h3>First peer</h3></div>' +
-      '<form id="su-f2">' +
-      fld('Name', 'name', 'first-device') +
-      '<div class="field"><label for="su-pub">Public key (BYOK)</label>' +
-      '<input class="input mono" id="su-pub" name="public_key"><span class="hint">Generate a key pair on the device and paste the public key.</span></div>' +
-      '</form>' +
-      '<div class="row gap-2 mt-4"><button class="btn" id="su-next2">Skip</button>' +
-      '<button class="btn btn-primary" id="su-save2">Create &amp; finish</button></div></div>';
-    bodyEl.querySelector('#su-next2').addEventListener('click', () => { step += 1; renderStep(); });
-    bodyEl.querySelector('#su-save2').addEventListener('click', async (ev) => {
-      const form = bodyEl.querySelector('#su-f2');
+  stepPeer(body) {
+    const form = document.createElement('form');
+    form.append(
+      inputField({ label: 'Name', name: 'name', value: 'first-device' }),
+      inputField({
+        label: 'Public key (BYOK)',
+        name: 'public_key',
+        mono: true,
+        hint: 'Generate a key pair on the device and paste the public key.',
+      })
+    );
+    body.appendChild(this.wrapCard('First peer', form, [
+      { label: 'Skip', action: 'skip' },
+      { label: 'Create and finish', action: 'save', primary: true },
+    ]));
+
+    body.querySelector('[data-step-action="skip"]').addEventListener('click', () => this.next());
+    body.querySelector('[data-step-action="save"]').addEventListener('click', async (event) => {
       const values = readForm(form);
-      if (!values.public_key) { fieldError(form, 'Public key is required'); return; }
-      values.interface_id = ifaceId || 1;
-      setBusy(ev.target, true);
+      if (!values.public_key) {
+        showFieldErrors(form, { public_key: 'Public key is required' });
+        return;
+      }
+      values.interface_id = this.interfaceId || 1;
+      setBusy(event.target, true, 'Creating…');
       try {
-        await api.post('/api/clients', values);
-        step += 1; renderStep();
-      } catch (e) { fieldError(form, errorMessage(e)); }
-      finally { setBusy(ev.target, false); }
+        await adminApi.createClient(values);
+        this.next();
+      } catch (err) {
+        showFieldErrors(form, parseFieldErrors(err));
+      } finally {
+        setBusy(event.target, false);
+      }
     });
   }
 
-  function stepSummary() {
-    bodyEl.innerHTML =
-      '<div class="card"><div class="card-header"><h3>Ready</h3></div>' +
-      '<p class="muted">Setup is complete. Open the overview to see your network.</p>' +
-      '<div class="row gap-2 mt-4"><button class="btn btn-primary" id="su-done">Go to overview</button></div></div>';
-    bodyEl.querySelector('#su-done').addEventListener('click', markSetupCompleteAndNavigate);
+  stepSummary(body) {
+    const message = document.createElement('p');
+    message.className = 'muted';
+    message.textContent = 'Setup is complete. Open the overview to see your network.';
+    body.appendChild(this.wrapCard('Ready', message, [
+      { label: 'Go to overview', action: 'finish', primary: true },
+    ]));
+    body.querySelector('[data-step-action="finish"]').addEventListener('click', () => this.finish());
   }
 
-  renderStep();
+  // ------------------------------------------------------------------ helpers
+
+  wrapCard(title, contentNode, actions = []) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    const header = document.createElement('div');
+    header.className = 'card-header';
+    const h3 = document.createElement('h3');
+    h3.textContent = title;
+    header.appendChild(h3);
+    card.appendChild(header);
+    card.appendChild(contentNode);
+
+    if (actions.length) {
+      const row = document.createElement('div');
+      row.className = 'row gap-2 mt-4';
+      actions.forEach((action) => {
+        const button = document.createElement('button');
+        button.className = 'btn' + (action.primary ? ' btn-primary' : '');
+        button.setAttribute('data-step-action', action.action);
+        button.textContent = action.label;
+        row.appendChild(button);
+      });
+      card.appendChild(row);
+    }
+    return card;
+  }
 }
 
-function fld(label, name, value) {
-  return '<div class="field"><label for="su-' + name + '">' + escapeHtml(label) + '</label>' +
-    '<input class="input" id="su-' + name + '" name="' + name + '" value="' + escapeHtml(value) + '"></div>';
-}
-
-export default {
+export default defineView({
   id: 'setup',
   label: 'Setup wizard',
   path: '/setup',
-  title: 'Setup',
   nav: 'setup',
-  roles: ['admin'],
   footer: true,
-  icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4"></path><path d="M12 18v4"></path><path d="M4.93 4.93l2.83 2.83"></path><path d="M16.24 16.24l2.83 2.83"></path><path d="M2 12h4"></path><path d="M18 12h4"></path></svg>',
-  css: '/views/setup/view.css',
-  routes: [
-    { path: '/setup', title: 'Setup', nav: 'setup' },
-  ],
-
-  mount(container, ctx) {
-    activePoller = ctx.poller;
-    activeCleanups = [];
-    this._cleanups = activeCleanups;
-    this._styleCleanup = mountViewCss(this.css);
-    render(container, ctx.params, ctx.path, ctx.router);
-  },
-
-  unmount() {
-    (this._cleanups || []).forEach((unsubscribe) => unsubscribe());
-    this._cleanups = [];
-    activeCleanups = null;
-    if (this._styleCleanup) this._styleCleanup();
-    this._styleCleanup = null;
-  },
-};
+  roles: ['admin'],
+  icon: icons.setup,
+  View: SetupView,
+});

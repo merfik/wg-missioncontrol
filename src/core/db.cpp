@@ -286,6 +286,7 @@ constexpr const char* kClientColumns =
     "address, dns, allowed_ips, endpoint, persistent_keepalive, route_overrides, "
     "IFNULL(DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i:%s'), '') AS expires_at, "
     "IFNULL(DATE_FORMAT(expiry_notified_at, '%Y-%m-%d %H:%i:%s'), '') AS expiry_notified_at, "
+    "IFNULL(DATE_FORMAT(auto_expire_at, '%Y-%m-%d %H:%i:%s'), '') AS auto_expire_at, "
     "IFNULL(DATE_FORMAT(last_handshake, '%Y-%m-%d %H:%i:%s'), '') AS last_handshake, "
     "rx_bytes, tx_bytes, enabled, created_at, updated_at";
 
@@ -327,6 +328,7 @@ Database::Client client_from_row(const nlohmann::json& r) {
     c.route_overrides = cell(r, "route_overrides", "{}");
     c.expires_at = cell(r, "expires_at");
     c.expiry_notified_at = cell(r, "expiry_notified_at");
+    c.auto_expire_at = cell(r, "auto_expire_at");
     c.last_handshake = cell(r, "last_handshake");
     c.rx_bytes = ll_cell(r, "rx_bytes");
     c.tx_bytes = ll_cell(r, "tx_bytes");
@@ -346,11 +348,14 @@ Database::ClientUser client_user_from_row(const nlohmann::json& r) {
     u.failed_attempts = int_cell(r, "failed_attempts");
     u.locked_until = cell(r, "locked_until");
     u.last_login_at = cell(r, "last_login_at");
+    u.mfa_enabled = bool_cell(r, "mfa_enabled", false);
+    u.mfa_secret = cell(r, "mfa_secret");
     return u;
 }
 
 constexpr const char* kClientUserColumns =
-    "id, username, password_hash, display_name, enabled, failed_attempts, "
+    "id, username, password_hash, display_name, enabled, mfa_enabled, mfa_secret, "
+    "failed_attempts, "
     "IFNULL(DATE_FORMAT(locked_until, '%Y-%m-%d %H:%i:%s'), '') AS locked_until, "
     "IFNULL(DATE_FORMAT(last_login_at, '%Y-%m-%d %H:%i:%s'), '') AS last_login_at";
 
@@ -552,6 +557,12 @@ bool Database::set_client_enabled(int id, bool enabled) {
                    {enabled ? "1" : "0", std::to_string(id)});
 }
 
+bool Database::update_client_extend(int id, const std::string& auto_expire_at, bool enabled) {
+    return execute(
+        "UPDATE clients SET auto_expire_at = ?, enabled = ? WHERE id = ?",
+        {auto_expire_at, enabled ? "1" : "0", std::to_string(id)});
+}
+
 std::vector<int> Database::get_enabled_client_ids() {
     auto results = query_all("SELECT id FROM clients WHERE enabled = TRUE", {});
     std::vector<int> ids;
@@ -682,15 +693,18 @@ bool Database::ack_all_alerts() {
 
 std::vector<std::pair<int, int>> Database::expire_enabled_clients() {
     auto rows = query_all(
-        "SELECT id, interface_id FROM clients WHERE enabled = TRUE AND expires_at IS NOT NULL "
-        "AND expires_at <= NOW()", {});
+        "SELECT id, interface_id FROM clients WHERE enabled = TRUE AND "
+        "( (expires_at IS NOT NULL AND expires_at <= NOW()) OR "
+        "(auto_expire_at IS NOT NULL AND auto_expire_at <= NOW()) )", {});
     std::vector<std::pair<int, int>> affected;
     for (const auto& row : rows) {
         const int id = int_cell(row, "id");
         const int interface_id = int_cell(row, "interface_id", 1);
         if (!execute(
                 "UPDATE clients SET enabled = FALSE, expiry_notified_at = NOW() "
-                "WHERE id = ? AND enabled = TRUE AND expires_at IS NOT NULL AND expires_at <= NOW()",
+                "WHERE id = ? AND enabled = TRUE AND "
+                "( (expires_at IS NOT NULL AND expires_at <= NOW()) OR "
+                "(auto_expire_at IS NOT NULL AND auto_expire_at <= NOW()) )",
                 {std::to_string(id)})) {
             continue;
         }
@@ -837,6 +851,102 @@ bool Database::delete_session(const std::string& token_hash) {
 
 bool Database::purge_expired_sessions() {
     return execute("DELETE FROM sessions WHERE expires_at <= NOW()", {});
+}
+
+bool Database::store_remember_token(const std::string& token_hash,
+                                    const std::string& principal_type,
+                                    int principal_id,
+                                    const std::string& expires_at) {
+    if (principal_type != "admin" && principal_type != "client") return false;
+    return execute(
+        "INSERT INTO remember_me_tokens (token_hash, principal_type, principal_id, expires_at, remember_me) "
+        "VALUES (?, ?, ?, ?, 1)",
+        {token_hash, principal_type, std::to_string(principal_id), expires_at});
+}
+
+std::optional<Database::RememberToken> Database::get_remember_token(const std::string& token_hash) {
+    auto result = query_one(
+        "SELECT token_hash, principal_type, principal_id, expires_at, remember_me "
+        "FROM remember_me_tokens WHERE token_hash = ? AND expires_at > NOW()", {token_hash});
+    if (!result) return std::nullopt;
+
+    RememberToken token;
+    token.token_hash = (*result)["token_hash"].get<std::string>();
+    token.principal_type = (*result)["principal_type"].get<std::string>();
+    token.principal_id = std::stoi((*result)["principal_id"].get<std::string>());
+    token.expires_at = (*result)["expires_at"].get<std::string>();
+    token.remember_me = (*result)["remember_me"].get<bool>() ||
+                        (*result)["remember_me"].get<std::string>() == "1";
+    return token;
+}
+
+bool Database::delete_remember_token(const std::string& token_hash) {
+    return execute("DELETE FROM remember_me_tokens WHERE token_hash = ?", {token_hash});
+}
+
+bool Database::purge_expired_remember_tokens() {
+    return execute("DELETE FROM remember_me_tokens WHERE expires_at <= NOW()", {});
+}
+
+std::optional<Database::MfaRow> Database::get_admin_mfa() {
+    auto result = query_one("SELECT mfa_enabled, mfa_secret FROM admin_credentials WHERE id = 1",
+                            {});
+    if (!result) return std::nullopt;
+    MfaRow row;
+    row.mfa_enabled = (*result)["mfa_enabled"].get<bool>() ||
+                      (*result)["mfa_enabled"].get<std::string>() == "1";
+    row.mfa_secret = (*result)["mfa_secret"].is_null()
+        ? "" : (*result)["mfa_secret"].get<std::string>();
+    return row;
+}
+
+bool Database::set_admin_mfa_secret(const std::string& secret) {
+    return execute("UPDATE admin_credentials SET mfa_secret = ? WHERE id = 1", {secret});
+}
+
+bool Database::set_admin_mfa_enabled(bool enabled) {
+    return execute("UPDATE admin_credentials SET mfa_enabled = ? WHERE id = 1",
+                   {enabled ? "1" : "0"});
+}
+
+bool Database::set_client_mfa_secret(int user_id, const std::string& secret) {
+    return execute("UPDATE client_users SET mfa_secret = ? WHERE id = ?",
+                   {secret, std::to_string(user_id)});
+}
+
+bool Database::set_client_mfa_enabled(int user_id, bool enabled) {
+    return execute("UPDATE client_users SET mfa_enabled = ? WHERE id = ?",
+                   {enabled ? "1" : "0", std::to_string(user_id)});
+}
+
+bool Database::store_mfa_pending(const std::string& principal_type,
+                                 int principal_id, const std::string& token) {
+    if (principal_type != "admin" && principal_type != "client") return false;
+    return execute(
+        "INSERT INTO mfa_pending (token, principal_type, principal_id, expires_at) "
+        "VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 300 SECOND))",
+        {token, principal_type, std::to_string(principal_id)});
+}
+
+std::optional<Database::MfaPending> Database::get_mfa_pending_full(const std::string& token) {
+    auto result = query_one(
+        "SELECT token, principal_type, principal_id FROM mfa_pending "
+        "WHERE token = ? AND expires_at > NOW()", {token});
+    if (!result) return std::nullopt;
+
+    MfaPending pending;
+    pending.token = (*result)["token"].get<std::string>();
+    pending.principal_type = (*result)["principal_type"].get<std::string>();
+    pending.principal_id = std::stoi((*result)["principal_id"].get<std::string>());
+    return pending;
+}
+
+bool Database::delete_mfa_pending(const std::string& token) {
+    return execute("DELETE FROM mfa_pending WHERE token = ?", {token});
+}
+
+bool Database::purge_expired_mfa_pending() {
+    return execute("DELETE FROM mfa_pending WHERE expires_at <= NOW()", {});
 }
 
 // ---------------------------------------------------------------------------
