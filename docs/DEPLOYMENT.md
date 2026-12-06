@@ -3,9 +3,10 @@
 ## Deployment Topology
 
 - **Nginx**: serves static files from `/var/www/html/wg-web` and proxies `/api/*` to `unix:/run/wg-web/wg-web.sock`.
-- **wg-web-api**: C++20 binary at `/opt/wg-web/bin/wg-web-api`, runs as `wg-web`, group `www-data` for socket sharing.
+- **wg-web-api**: C++20 binary at `/opt/wg-web/bin/wg-web-api`, runs as `wg-web:www-data` with no Linux capabilities.
 - **MariaDB**: local Unix socket only, `wg-web` DB user uses `unix_socket` plugin.
-- **wg-web-helper**: root-owned validated helper invoked via sudo for WireGuard operations.
+- **wg-web-helper**: validated helper invoked via sudo for privileged WireGuard operations. It exposes the `sync`, `down`, `stats` and `status` commands.
+- **Sessions/MFA**: DB-backed admin and client sessions are stored in MariaDB with separate cookie namespaces (`wg_session_admin`, `wg_session_client`). TOTP secrets live in `admin_credentials` / `client_users`.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for diagrams.
 
@@ -38,7 +39,9 @@ sudo systemctl status wg-web-backup.timer
 sudo journalctl -u wg-web-api -f
 ```
 
-The API service uses hardening options: `PrivateTmp`, `ProtectSystem=strict`, `ProtectHome`, `ReadWritePaths=/run/wg-web`. RuntimeDirectory creates `/run/wg-web` with mode 0750.
+The API service uses hardening options: `PrivateTmp`, `ProtectSystem=strict`,
+`ProtectHome`, `ReadWritePaths=/run/wg-web`. RuntimeDirectory creates
+`/run/wg-web` with mode 0750.
 
 ## UI-Only Deploy
 
@@ -77,7 +80,9 @@ Backups include:
 - Nginx site and systemd units
 - published web root
 
-Archives are `root:root` mode `0600` and older than 14 days are pruned.
+Archives are `root:root` mode `0600` and older than 14 days are pruned. The DB
+dump contains password hashes, TOTP secrets and live session rows, so archives
+must be treated as sensitive material.
 
 ## Restore
 
@@ -110,4 +115,4 @@ sudo ./uninstall.sh --dry-run
 sudo ./uninstall.sh --yes
 ```
 
-Conservative default keeps DB, DB user, backups, logs, and WireGuard interfaces. Use `--purge` for DB/user removal and `--remove-wireguard` to bring down interfaces listed in `/run/wg-web/*.conf`.
+Conservative default keeps DB, DB user, backups, logs, and WireGuard interfaces. Use `--purge` for DB/user removal and `--remove-wireguard` to bring down interfaces listed in `/run/wg-web/*.conf`. Use `--no-backup` to skip the automatic pre-removal backup.

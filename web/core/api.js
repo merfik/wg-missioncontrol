@@ -138,8 +138,13 @@ export class ApiClient {
   }
   clientLogout() { return this.post('/api/client-auth/logout'); }
   clientMe() { return this.get('/api/client-auth/me'); }
-  clientRegister(username, password, displayName) {
-    return this.post('/api/client-auth/register', { username, password, display_name: displayName });
+  clientRegister(username, password, password2, displayName) {
+    return this.post('/api/client-auth/register', {
+      username,
+      password,
+      password2,
+      display_name: displayName,
+    });
   }
   clientChangePassword(current, next) {
     return this.post('/api/client-auth/change-password', { current_password: current, new_password: next });

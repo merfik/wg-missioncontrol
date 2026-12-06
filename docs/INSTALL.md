@@ -9,7 +9,7 @@ This guide covers installing wg-missioncontrol on Debian 13 (`trixie`). It suppo
 - Network access to official Debian repositories.
 - Ports: 80/tcp for HTTP (and ACME challenge if using TLS), 443/tcp for HTTPS optional, 51820/udp or your chosen WireGuard port.
 
-The installer targets a host where Nginx and MariaDB may already be installed; it will install missing packages.
+The installer targets a host where Nginx and MariaDB may already be installed; it will install missing packages. It also requires root (or sudo) and refuses to run on other Debian releases.
 
 ## 2. Security/Design Constraints
 
@@ -36,11 +36,14 @@ sudo ./install.sh
 - installs source to `/opt/wg-web/src` and `CMakeLists.txt` to `/opt/wg-web/CMakeLists.txt`;
 - installs frontend to `/opt/wg-web/frontend` and publishes it to `/var/www/html/wg-web`;
 - installs helper, scripts, docs, systemd units, Nginx site, sudoers rule;
-- installs MariaDB socket-only config and applies schemas;
+- installs MariaDB socket-only config and applies all schemas (`schema.sql`, `schema_auth.sql`, `schema_features.sql`, `schema_ui.sql`);
 - builds `wg-web-api`;
 - sets admin password only when missing, unless `--set-password` is specified;
 - enables and restarts services;
 - waits for API health check.
+
+Optional TOTP MFA can be enabled after login for the admin account and for
+individual client accounts. Client self-registration can be disabled in Settings.
 
 ### Password handling
 
@@ -182,14 +185,20 @@ sudo ./install.sh
 sudo ./verify.sh
 ```
 
+`install.sh` reapplies schemas idempotently, rebuilds the API and preserves the
+admin password, client accounts and MFA enrollment. Use `--set-password` to
+rotate the admin password during an upgrade.
+
 ## 7. Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | 502 from Nginx | `systemctl status wg-web-api`; socket `/run/wg-web/wg-web.sock` ownership/mode; `journalctl -u wg-web-api -n 100` |
 | API won't start | build/install binary permissions, schema applied, MariaDB socket present |
-| 401 on admin pages | login at `/admin/login.html`; check cookies; CSRF token meta present |
+| 401 on admin pages | login at `/admin/login.html`; check the role cookie (`wg_session_admin`); CSRF token meta present |
 | 419 on writes | missing/invalid `X-CSRF-Token`; refresh session |
+| MFA code rejected | check the client/server clock; codes are TOTP with a short tolerance window |
+| Client registration disabled | enable "Allow public self-registration" in Settings, or create accounts under Access |
 | DB connection errors | `systemctl status mariadb`; `/run/mysqld/mysqld.sock`; `unix_socket` user |
-| WireGuard changes fail | `sudoers` rule, helper executable, `journalctl -u wg-web-api` |
+| WireGuard changes fail | sudoers rule, helper executable, `journalctl -u wg-web-api` |
 | TLS reverted after install | ensure `/etc/wg-web/tls-domain` exists and cert files present; rerun `tls.sh` |

@@ -210,7 +210,7 @@ if (REGISTER_FORM && mode === 'client') {
 
     setBusy(document.getElementById('rg-submit'), true, 'Creating account…');
     try {
-      await clientApi.clientRegister(values.username, values.password, values.display_name || '');
+      await clientApi.clientRegister(values.username, values.password, values.password2, values.display_name || '');
       // Auto-login so the new account lands on the portal immediately.
       const session = await clientApi.clientLogin(values.username, values.password, false);
       if (session.csrf_token) clientApi.setCsrfToken(session.csrf_token);

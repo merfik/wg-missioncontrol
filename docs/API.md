@@ -1,50 +1,78 @@
 # wg-missioncontrol HTTP API
 
-Base URL: `/api` (Nginx proxies this prefix to
-`http://unix:/run/wg-web/wg-web.sock:`). All request and response bodies are
-JSON unless noted otherwise. Errors always use `{"error":"message"}`.
+Base URL: `/api`. Nginx proxies the `/api` prefix to
+`http://unix:/run/wg-web/wg-web.sock`. All request and response bodies are
+JSON unless noted otherwise. Errors use `{"error":"message"}`; validation
+failures use a field map, `{"error":{"field":"message"}}`.
 
-## Sessions and CSRF
+Current API version: **1.1.0**.
 
-* Login endpoints set the HttpOnly session cookie `wg_session`
-  (`SameSite=Strict`) and return `{"csrf_token":"..."}`. The same token is set
-  in the readable cookie `wg_csrf`.
-* Every `POST`, `PUT` or `DELETE` except `/auth/login`, `/client-auth/login`
-  and `/client-auth/register` must include `X-CSRF-Token: <csrf_token>`.
-  Mismatches return **419**. GET requests do not require the header.
-* All requests must be same-origin; browsers send cookies automatically
-  (`credentials: 'same-origin'`). The frontend copies the token into a
-  `<meta name="csrf-token">` element.
+## Sessions, CSRF and MFA
+
+* Admin login sets the HttpOnly session cookie `wg_session_admin`
+  (`SameSite=Strict`) and the readable `wg_csrf_admin`; client login uses
+  `wg_session_client` and `wg_csrf_client`. Both cookies carry a `Max-Age`:
+  8 hours normally, 30 days with `"remember":true`.
+* Remembered sessions also receive a readable `wg_remember` cookie. Logging out
+  clears all role cookies, not just the current role.
+* Login responses return `{"csrf_token":"..."}` after the session is created.
+  The frontend mirrors the token into `<meta name="csrf-token">` and sends it as
+  `X-CSRF-Token`.
+* Every `POST`, `PUT` or `DELETE` that runs under a session must include
+  `X-CSRF-Token: <csrf_token>`. Mismatches return **419**. Public auth
+  endpoints (`/auth/login`, `/auth/mfa/confirm`, `/client-auth/register`,
+  `/client-auth/login`, `/client-auth/mfa/confirm`) are exempt.
+GET requests do not require the header.
+* All requests must be same-origin and send cookies automatically
+  (`credentials: 'same-origin'`).
 * **401** means unauthenticated: the admin UI redirects to `/admin/login.html`
   and the client portal redirects to `/login.html`. **403** means the wrong
-  role or an ownership violation (for example, a client session calling an
-  admin endpoint). The API paths are unchanged by the UI entry-point split.
+  role or an ownership violation. **429** means the login rate limiter or a
+  locked client account.
+* When TOTP MFA is enabled, a correct password returns
+  `{"mfa_required":true,"mfa_token":"..."}` instead of a session. Post the
+  six-digit code to the matching `/mfa/confirm` endpoint; the pending token
+  expires after 5 minutes and is single-use.
 
 ### Error codes
 
 | Status | Meaning |
 |--------|---------|
-| 400 | Bad/missing input (invalid key length, BYOK peer has no full config/QR) |
-| 401 | Not authenticated / session expired |
-| 403 | Wrong role or not the owner of the peer |
-| 404 | Resource not found |
+| 400 | Bad/missing input (invalid key length, BYOK peer has no full config/QR, missing `password2`) |
+| 401 | Not authenticated / session expired / bad MFA code / locked or disabled client account |
+| 403 | Wrong role or registration disabled |
+| 404 | Resource not found (including a peer owned by another client) |
 | 409 | Conflict (duplicate name/key/username) |
 | 419 | CSRF token missing or mismatched |
+| 429 | Too many login attempts (15-minute rate limiter) |
 | 500 | Internal server/database error |
+| 503 | Admin password is not configured |
 
 ## Admin authentication
 
 ### `POST /api/auth/login`
-Body: `{"password":"secret"}`. exempt from CSRF.
+Body: `{"password":"secret","remember":false}`. Exempt from CSRF.
 
 ```json
-200 {"csrf_token":"base64-token"}
+200 {"csrf_token":"base64-token","role":"admin"}
 ```
 
-Returns 401 for a bad password. Sets `wg_session` and `wg_csrf`.
+With MFA enabled:
+
+```json
+200 {"mfa_required":true,"mfa_token":"pending-token"}
+```
+
+Returns 401 for a bad password, 429 when rate-limited, and 503 when no admin
+password exists.
+
+### `POST /api/auth/mfa/confirm`
+Body: `{"mfa_token":"pending-token","code":"123456","remember":false}`.
+Exempt from CSRF. On success returns the normal login payload and sets the
+admin cookies.
 
 ### `POST /api/auth/logout`
-Destroys the session. Requires admin session + CSRF.
+Destroys the session. Requires admin session + CSRF. Clears all role cookies.
 
 ### `GET /api/auth/me`
 ```json
@@ -53,21 +81,60 @@ Destroys the session. Requires admin session + CSRF.
 
 ### `POST /api/auth/change-password`
 Body: `{"current_password":"old","new_password":"new"}`. Requires admin
-session + CSRF. Returns `200 {"status":"ok"}`.
+session + CSRF. The new password must include at least 8 characters, one
+lowercase letter, one uppercase letter and one number. Returns
+`200 {"success":true,"message":"Admin password updated"}`.
+
+### Admin MFA management
+
+| Method | Endpoint | Body | Notes |
+|---|---|---|---|
+| GET | `/api/auth/mfa/status` | — | `{"enabled":false}` |
+| POST | `/api/auth/mfa/enroll` | `{"password":"..."}` | Stores a pending secret; returns `{"secret":"BASE32","uri":"otpauth://..."}` |
+| POST | `/api/auth/mfa/verify` | `{"token":"123456"}` | Enables MFA after confirmation |
+| POST | `/api/auth/mfa/disable` | `{"password":"..."}` | Disables MFA |
+
+All four require an admin session; writes require CSRF. Enrollment is
+two-phase: `enroll` stores the secret without enabling it, then `verify`
+enables it.
 
 ## Client authentication
 
 ### `POST /api/client-auth/register`
-Body: `{"username":"alice","password":"secret","display_name":"Alice"}`.
-Exempt from CSRF. Returns `201 {"status":"created","id":N}` (or `200`).
-Registration does **not** create a session — call login afterwards.
+Body:
+`{"username":"alice","password":"secret","password2":"secret","display_name":"Alice"}`.
+Exempt from CSRF.
+
+* Username: 3–64 characters (`[A-Za-z0-9_.-]`).
+* Password: at least 8 characters with lower, upper and digit characters;
+  `password2` must match.
+* Registration is rejected with **403** when `registration_enabled` is false.
+
+Registration creates a client session and auto-provisions a server-keyed peer
+named `<username>'s device`, enabled for 48 hours
+(`auto_expire_at`), then returns:
+
+```json
+201 {"csrf_token":"...","role":"client","username":"alice","id":7,
+     "client_id":31,"private_key":"...","peer_expires_at":"YYYY-MM-DD HH:MM:SS"}
+```
+
+The account's first device therefore exists immediately; the private key is
+returned only in this response.
 
 ### `POST /api/client-auth/login`
-Body: `{"username":"alice","password":"secret"}`. Exempt from CSRF.
+Body: `{"username":"alice","password":"secret","remember":false}`. Exempt
+from CSRF.
 
 ```json
 200 {"csrf_token":"base64-token","role":"client","username":"alice","id":7}
 ```
+
+MFA-enabled accounts receive `{"mfa_required":true,"mfa_token":"..."}`; finish
+at `/api/client-auth/mfa/confirm` with `{mfa_token, code, remember}`.
+Client accounts are locked after repeated failures and return **401** with an
+"Account is locked" error while locked; disabled accounts also return **401**
+("Account is disabled").
 
 ### `POST /api/client-auth/logout`
 Destroys the client session. Requires client session + CSRF.
@@ -79,17 +146,32 @@ Destroys the client session. Requires client session + CSRF.
 
 ### `POST /api/client-auth/change-password`
 Body: `{"current_password":"old","new_password":"new"}`. Requires client
-session + CSRF.
+session + CSRF and enforces password complexity. Returns
+`200 {"success":true,"message":"Password updated"}`; active sessions are not
+revoked automatically.
+
+### Client MFA management
+
+| Method | Endpoint | Body |
+|---|---|---|
+| GET | `/api/client-auth/mfa/status` | — |
+| POST | `/api/client-auth/mfa/enroll` | `{"password":"..."}` |
+| POST | `/api/client-auth/mfa/verify` | `{"token":"123456"}` |
+| POST | `/api/client-auth/mfa/disable` | `{"password":"..."}` |
+
+These require a client session; writes require CSRF.
 
 ## Health and settings (admin)
 
 | Method | Endpoint | Notes |
 |--------|----------|-------|
-| GET | `/api/health` | `{"status":"ok"}`; no auth required |
-| GET | `/api/wg/status` | WireGuard interface status |
+| GET | `/api/health` | `{"status":"ok","service":"wg-web-api","version":"1.1.0"}`; no auth required |
+| GET | `/api/wg/status` | Primary WireGuard interface status |
 | GET | `/api/settings` | All settings object |
 | PUT | `/api/settings` | Body: any subset of settings fields |
 | POST | `/api/settings/regenerate-keys` | Regenerates server keypair; CSRF required |
+| GET | `/api/settings/setup-complete` | `{"complete":false}` |
+| POST | `/api/settings/setup-complete` | Body `{"complete":true}` marks onboarding done |
 
 Example `GET /api/settings`:
 
@@ -102,7 +184,8 @@ Example `GET /api/settings`:
   "client_subnet": "10.8.0.0/24",
   "dns_servers": "1.1.1.1,8.8.8.8",
   "allowed_ips_default": "0.0.0.0/0,::/0",
-  "persistent_keepalive_default": "25"
+  "persistent_keepalive_default": "25",
+  "registration_enabled": "true"
 }
 ```
 
@@ -119,6 +202,7 @@ All endpoints below require the admin session + CSRF for writes.
 | DELETE | `/api/clients/:id` | Delete client |
 | POST | `/api/clients/:id/enable` | Enable peer |
 | POST | `/api/clients/:id/disable` | Disable peer |
+| POST | `/api/clients/:id/extend` | Re-enable and set auto-expiry 48h out, or `{"clear_auto":true}` |
 | POST | `/api/clients/bulk-enable` | Body `{"ids":[1,2]}` |
 | POST | `/api/clients/bulk-disable` | Body `{"ids":[1,2]}` |
 | POST | `/api/clients/bulk-delete` | Body `{"ids":[1,2]}` |
@@ -149,13 +233,14 @@ POST /api/clients
 Client object fields: `id`, `name`, `public_key`, `address`, `dns`,
 `allowed_ips`, `endpoint`, `persistent_keepalive`, `enabled`,
 `has_private_key` (false for BYOK), `interface_id`, `interface_name`,
-`expires_at`, `last_handshake`, `rx_bytes`, `tx_bytes`, `created_at`,
-`updated_at`.
+`expires_at`, `auto_expire_at`, `last_handshake`, `rx_bytes`, `tx_bytes`,
+`created_at`, `updated_at`.
 
 `POST`/`PUT /api/clients` additionally accept `interface_id`, `expires_at`
 (ISO/`YYYY-MM-DD HH:MM:SS`, or null) and `route_overrides` (JSON object string
 with `address`, `dns`, `allowed_ips`, `mtu` or `table`). IP addresses are
-allocated from the selected interface's pool.
+allocated from the selected interface's pool. `auto_expire_at` is managed by
+self-registration and the extend endpoint, not set directly.
 
 ## Multi-interface, expiry, metrics and alerts (admin)
 
@@ -192,13 +277,18 @@ Interface fields: `name`, `display_name`, `listen_port`, `subnet`,
 ```
 
 A peer whose `expires_at` passes is disabled by an in-process monitor within
-60 seconds and an alert of kind `peer_expired` is created. Alerts also cover
-`handshake_stale`, `interface_down` and `keys_regenerated`.
+60 seconds and an alert of kind `peer_expired` is created. Peers created by
+self-registration expire via `auto_expire_at` and are re-enabled by
+`POST /api/clients/:id/extend` (48 hours) or cleared with
+`{"clear_auto":true}`. Alerts also cover `handshake_stale`, `interface_down`
+and `keys_regenerated`. Metrics older than 7 days and audit rows older than
+90 days are pruned by the monitoring loop.
 
 ## Client self-service (client role only)
 
 A client account can only read its **own** devices. It cannot enable, disable,
-delete, or change owner of any peer.
+delete, extend, or change owner of any peer. Admin sessions are rejected with
+**403**; another client's peer returns **404**.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -222,9 +312,6 @@ Successful response:
 201 {"client":{"id":31,"name":"my-laptop","public_key":"...","address":"10.8.0.7/32","enabled":true}}
 ```
 
-A request for `:id` owned by another client returns **403** (or **404** if the
-peer does not exist). Admin sessions are rejected with **403**.
-
 ## QR endpoints
 
 Both QR endpoints return `Content-Type: image/svg+xml` and render the full
@@ -243,13 +330,16 @@ URLs:
 
 ## Frontend URL helpers
 
-`js/api.js` exposes `qrUrl(id)` → `/api/clients/<id>/qr` and
-`clientQrUrl(id)` → `/api/client/clients/<id>/qr`, intended for `<img src>`.
+The shared config drawer (`web/components/config-drawer.js`) builds QR URLs
+directly from the active API scope: `/api/clients/<id>/qr` for admin views and
+`/api/client/clients/<id>/qr` for the client portal. The same drawer handles
+config text and the BYOK template.
 
-## UI redesign endpoints (API 1.1.0)
+## UI endpoints
 
-All new admin endpoints require an admin session; writes require the CSRF
-header. Auth endpoints (`/api/auth/*`, `/api/client-auth/*`) are CSRF-exempt.
+All admin endpoints below require an admin session; writes require the CSRF
+header. Auth endpoints (`/api/auth/*`, `/api/client-auth/*`) are CSRF-exempt
+where noted above.
 
 ### Client-account management
 
@@ -263,6 +353,10 @@ header. Auth endpoints (`/api/auth/*`, `/api/client-auth/*`) are CSRF-exempt.
 | POST | `/api/users/:id/unlock` | Clear lockout / failed attempts |
 | POST | `/api/users/:id/revoke-sessions` | Delete all sessions for the account |
 | DELETE | `/api/users/:id` | Delete account; `409` while it still owns peers |
+
+List entries include `id`, `username`, `display_name`, `enabled`,
+`failed_attempts`, `locked`, `locked_until`, `last_login_at`, `peer_count` and
+`enabled_peers`.
 
 ### Audit log
 
@@ -290,14 +384,16 @@ in-process cache (~2 s) bounds helper `stats` calls.
 
 ### Public configuration
 
-`GET /api/public-config` — `{registration_enabled, version}` for the login
-page. Contains no secrets.
+`GET /api/public-config` —
+`{"registration_enabled":true,"version":"1.1.0"}` for the login pages. Contains
+no secrets.
 
 ### Changed endpoints
 
-* `GET /api/settings` now includes `registration_enabled`; `PUT /api/settings`
+* `GET /api/settings` includes `registration_enabled`; `PUT /api/settings`
   accepts it.
-* `POST /api/client-auth/register` returns `403` when registration is disabled.
+* `POST /api/client-auth/register` returns `403` when registration is disabled
+  and now creates a client session plus an auto-expiring peer.
 * Client login checks `client_users.enabled`, records `last_login_at`, and keeps
   the existing lockout behavior. Disabling an account or resetting its password
   revokes its sessions.
@@ -307,6 +403,6 @@ page. Contains no secrets.
 A generic hook records authenticated `POST`/`PUT`/`DELETE` requests (actor,
 method+path, status, remote address) except `/api/auth/*` and
 `/api/client-auth/*`. Auth handlers add explicit entries for login success and
-failure, logout, registration and password change. Entries older than 90 days
-are pruned by the monitoring loop. Passwords, tokens, private keys and
-preshared keys are never logged.
+failure, logout, registration, password change and MFA enable/disable. Entries
+older than 90 days are pruned by the monitoring loop. Passwords, tokens,
+private keys and preshared keys are never logged.

@@ -1,28 +1,32 @@
 # wg-missioncontrol
 
-Self-hosted WireGuard management panel for Debian 13. A hardened C++20 API serves a static HTML/CSS/JavaScript UI over a Unix domain socket; Nginx is the only network-facing web component, and MariaDB is accessed over its local Unix socket.
+Self-hosted WireGuard management panel for Debian 13. A hardened C++20 API serves a static HTML/CSS/JavaScript UI over a Unix domain socket. Nginx is the only network-facing web component; MariaDB is accessed over its local Unix socket.
+
+Current release: bundle/UI `1.2.0`, API `1.1.0`.
 
 ## Features
 
-- **Two entry points, one backend**: public client portal at `/` and `/login.html`, admin console at `/admin/` and `/admin/login.html`.
-- **Local authentication**: admin password login, client self-registration/login, DB-backed sessions, HttpOnly `wg_session`, readable `wg_csrf`, CSRF protection on state-changing requests.
-- **WireGuard management**: multiple interfaces, per-interface pools/keys/defaults, peer create/enable/disable/delete, BYOK (device-generated public key) peers, expiry, route/DNS overrides, server `wgX.conf` download.
-- **Operations visibility**: overview, live traffic, metrics, alerts, audit log, import/export of peer metadata.
-- **Security-first deployment**: API and MariaDB have no TCP listeners; API runs without Linux capabilities; WireGuard changes go through a validated root helper with a tightly scoped sudoers rule.
-- **No runtime frontend build**: deployed web assets are plain static files (`text/html`, `text/css`, `application/javascript`, SVG).
+- **Two entry points, one backend** — public client portal at `/` and `/login.html`; admin console at `/admin/` and `/admin/login.html`.
+- **Local authentication** — admin password login, client self-registration/login, optional TOTP MFA for both roles, optional remember-me sessions, DB-backed role-scoped sessions (`wg_session_admin`/`wg_csrf_admin` and `wg_session_client`/`wg_csrf_client`), CSRF protection on state-changing requests.
+- **WireGuard management** — multiple interfaces, per-interface pools/keys/defaults, peer create/enable/disable/delete/extend, BYOK (device-generated public key) peers, expiry plus auto-expiry, route/DNS overrides, server `wgX.conf` and per-peer config/QR download.
+- **Client self-service** — registered clients see only their own devices, register BYOK devices, and download configs/QR codes; self-registration auto-provisions a 48-hour peer that an admin can extend.
+- **Operations visibility** — overview, live traffic, metrics, alerts, audit log, client-account management, import/export of peer metadata.
+- **Security-first deployment** — API and MariaDB have no TCP listeners; API runs without Linux capabilities; WireGuard changes go through a validated root helper with a tightly scoped sudoers rule.
+- **No runtime frontend build** — deployed web assets are plain static files (`text/html`, `text/css`, `application/javascript`, SVG).
 
 ## Repository Layout
 
-```text
+```
 .
-├── CMakeLists.txt              # C++20 build
+├── CMakeLists.txt              # C++20 build (hardening flags, route auto-discovery)
 ├── install.sh                  # Idempotent install/upgrade
 ├── uninstall.sh                # Conservative removal / optional purge
 ├── tls.sh                      # Optional Let's Encrypt HTTPS
 ├── verify.sh                   # Post-install checks
+├── LICENSE                     # AGPLv3
 ├── schema*.sql                 # Core/auth/features/UI schemas
 ├── src/                        # API source (core + self-registering routes)
-├── web/                        # Static frontend (public + admin shells, views)
+├── web/                        # Static frontend (shells, core modules, components, views)
 ├── nginx/                      # HTTP and TLS site templates
 ├── systemd/                    # API and backup units
 ├── mariadb/                    # Socket-only MariaDB config
@@ -39,7 +43,7 @@ Self-hosted WireGuard management panel for Debian 13. A hardened C++20 API serve
 - Official Debian packages only (installed by `install.sh`): Nginx, MariaDB, build tools, libmicrohttpd, libmariadb, libsodium, libqrencode, WireGuard tools.
 - For HTTPS: public DNS pointing at the host, TCP 80 reachable for ACME HTTP-01, TCP 443 forwarded to the host.
 
-## Quick Install (Script)
+## Quick Install
 
 ```bash
 git clone <your-repo-url> wg-missioncontrol
@@ -67,10 +71,12 @@ WG_ADMIN_PASSWORD='...' sudo ./install.sh --set-password
 
 After install, open:
 
-- `http://<host>/` - client portal
-- `http://<host>/login.html` - client sign-in/registration
-- `http://<host>/admin/` - admin console
-- `http://<host>/admin/login.html` - admin sign-in
+| URL | Purpose |
+|-----|---------|
+| `http://<host>/` | Client portal |
+| `http://<host>/login.html` | Client sign-in/registration |
+| `http://<host>/admin/` | Admin console |
+| `http://<host>/admin/login.html` | Admin sign-in |
 
 ## Manual Installation
 
@@ -134,8 +140,8 @@ sudo /opt/wg-web/scripts/deploy.sh
 
 ```bash
 sudo /opt/wg-web/scripts/backup.sh
-sudo /opt/wg-web/scripts/restore.sh /var/backups/wg-web/wg-web-YYYYMMDD-HHMMSS.tar.gz         # dry run
-sudo /opt/wg-web/scripts/restore.sh /var/backups/wg-web/wg-web-YYYYMMDD-HHMMSS.tar.gz --apply # restore
+sudo /opt/wg-web/scripts/restore.sh /var/backups/wg-web/wg-web-YYYYMMDD-HHMMSS.tar.gz   # dry run
+sudo /opt/wg-web/scripts/restore.sh /var/backups/wg-web/wg-web-YYYYMMDD-HHMMSS.tar.gz --apply   # restore
 ```
 
 Backups are stored as mode `0600` archives in `/var/backups/wg-web` and pruned after 14 days by default. They include DB dump, schemas, source, CMake file, API binary/helper, docs, Nginx site, systemd units, and web root.
@@ -148,7 +154,7 @@ sudo ./uninstall.sh --yes                  # conservative removal
 sudo ./uninstall.sh --yes --purge --remove-wireguard
 ```
 
-Default uninstall keeps the MariaDB database, DB user, backups, and WireGuard interfaces. `--purge` removes DB/user; `--remove-wireguard` brings down app-managed interfaces.
+Default uninstall keeps the MariaDB database, DB user, backups, and WireGuard interfaces. `--purge` removes DB/user; `--remove-wireguard` brings down app-managed interfaces; `--no-backup` skips the automatic pre-removal backup.
 
 ## Verification
 
@@ -160,23 +166,28 @@ Checks include service state, Nginx config, socket permissions, no MariaDB/API T
 
 ## Security Model
 
-- **No TCP API/DB listeners**: API listens on `/run/wg-web/wg-web.sock`; MariaDB uses `/run/mysqld/mysqld.sock` with `skip-networking`.
-- **No DB password on disk**: MariaDB `wg-web` user authenticates via `unix_socket`.
-- **Least privilege**: API runs as `wg-web`, no Linux capabilities. Privileged WireGuard operations are performed only by `/opt/wg-web/bin/wg-web-helper` through an exact sudoers rule.
-- **Auth/CSRF**: DB-backed sessions, HttpOnly session cookie, CSRF token required for state-changing requests.
-- **No secrets in repo**: no DB dumps, private keys, passwords, or session tokens.
+| Control | Implementation |
+|---------|----------------|
+| No TCP API/DB listeners | API listens on `/run/wg-web/wg-web.sock`; MariaDB uses `/run/mysqld/mysqld.sock` with `skip-networking`. |
+| No DB password on disk | MariaDB `wg-web` user authenticates via `unix_socket`. |
+| Least privilege | API runs as `wg-web`, no Linux capabilities. Privileged WireGuard operations performed only by `/opt/wg-web/bin/wg-web-helper` through an exact sudoers rule. |
+| Auth/CSRF | Argon2id password hashes, role-scoped DB-backed sessions (8 hours, or 30 days with remember-me), HttpOnly session cookies, optional TOTP MFA, CSRF tokens required for state-changing requests. |
+| No secrets in repo | No DB dumps, private keys, passwords, MFA secrets, or session tokens. |
 
 See [docs/SECURITY.md](docs/SECURITY.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Documentation
 
-- [docs/INSTALL.md](docs/INSTALL.md) - detailed install/manual setup/TLS/upgrade.
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - deployment layout, services, backups, restore, uninstall.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - topology, module graph, request/auth flows.
-- [docs/API.md](docs/API.md) - HTTP API reference.
-- [docs/SECURITY.md](docs/SECURITY.md) - security controls and operational hardening.
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) - local build, code layout, contribution workflow.
+| Document | Contents |
+|----------|----------|
+| [docs/README.md](docs/README.md) | Documentation index, entry points, authentication surface, runtime paths |
+| [docs/INSTALL.md](docs/INSTALL.md) | Detailed install/manual setup/TLS/upgrade |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment layout, services, backups, restore, uninstall |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Topology, module graph, request/auth flows |
+| [docs/API.md](docs/API.md) | HTTP API reference |
+| [docs/SECURITY.md](docs/SECURITY.md) | Security controls and operational hardening |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Local build, code layout, contribution workflow |
 
 ## License
 
-Add a `LICENSE` file before publishing if you want an explicit open-source license.
+This project is licensed under the GNU Affero General Public License v3.0 — see [LICENSE](LICENSE).
